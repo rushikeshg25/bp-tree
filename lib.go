@@ -32,6 +32,9 @@ func NewBPlusTree() *BPlusTree {
 }
 
 func (t *BPlusTree) Insert(key int) {
+	if t.root == nil {
+		t.root = NewBPlusTree().root
+	}
 	// If root is full, create new root
 	if len(t.root.keys) == ORDER {
 		newRoot := &Node{
@@ -128,6 +131,9 @@ func (t *BPlusTree) splitChild(parent *Node, childIndex int) {
 
 // Search looks for a key in the B+ tree
 func (t *BPlusTree) Search(key int) bool {
+	if t.root == nil {
+		return false
+	}
 	node := t.root
 
 	// Traverse down to leaf node
@@ -150,7 +156,9 @@ func (t *BPlusTree) Search(key int) bool {
 
 // PrintTree prints the tree structure for debugging
 func (t *BPlusTree) PrintTree() {
-	t.printNode(t.root, 0)
+	if t.root != nil {
+		t.printNode(t.root, 0)
+	}
 }
 
 func (t *BPlusTree) printNode(node *Node, level int) {
@@ -171,13 +179,17 @@ func (t *BPlusTree) printNode(node *Node, level int) {
 // Range returns owned keys in [low, high], including duplicates, in sorted order.
 func (t *BPlusTree) Range(low, high int) []int {
 	result := []int{}
-	if low > high {
+	if t.root == nil || low > high {
 		return result
 	}
 	node := t.root
-	// Start at the leftmost leaf so duplicates split across leaves are retained.
+	// Follow equality left because duplicates may straddle a separator.
 	for !node.isLeaf {
-		node = node.children[0]
+		i := 0
+		for i < len(node.keys) && node.keys[i] < low {
+			i++
+		}
+		node = node.children[i]
 	}
 	for ; node != nil; node = node.next {
 		for _, key := range node.keys {
@@ -195,6 +207,9 @@ func (t *BPlusTree) Range(low, high int) []int {
 // Delete removes one occurrence. V1 rebuilds the tree to keep deletion simple
 // and preserve all split/leaf invariants; deletion costs O(n log n).
 func (t *BPlusTree) Delete(key int) bool {
+	if t.root == nil {
+		return false
+	}
 	node := t.root
 	for !node.isLeaf {
 		node = node.children[0]

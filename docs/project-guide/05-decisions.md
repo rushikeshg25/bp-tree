@@ -9,12 +9,12 @@ The choices below distinguish written rationale from inference based on the impl
 - **Why:** Reuse insertion correctness rather than implement incremental merge and redistribution in v1. **Confidence: confirmed by code comment and [README:19](../../README.md#L19).**
 - **Tradeoff:** Simple mutation path and reusable empty state, at O(n log n) cost for successful deletion plus O(n) temporary values. A missing delete still scans and copies all existing values before returning false.
 
-## Begin ranges at the first leaf
+## Seek the first possible matching leaf
 
-- **What:** Scan from the global leftmost leaf, stopping at the first value above the high bound.
+- **What:** Descend towards the lower bound and scan forward, stopping at the first value above the high bound.
 - **Evidence:** The [Range comment](../../lib.go#L178) states that duplicates split across leaves must be retained; [Search](../../lib.go#L136) routes equality right, which is appropriate for membership but would skip earlier equal occurrences in a range.
 - **Why:** Preserve duplicate completeness with a straightforward scan. **Confidence: confirmed by comment.**
-- **Tradeoff:** Correct inclusive multiset results and independent output storage, but even a narrow range near the end can visit almost all values. A specialized lower-bound descent remains unimplemented.
+- **Tradeoff:** The descent skips earlier leaves while retaining every duplicate at the lower bound.
 
 ## Split full nodes before descending
 

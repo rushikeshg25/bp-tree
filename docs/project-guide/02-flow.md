@@ -68,7 +68,7 @@ flowchart TD
 ```
 
 1. [Range:172](../../lib.go#L172) allocates an empty result and immediately returns it for inverted bounds. [Owner](03-structure.md#root).
-2. [lib.go:177](../../lib.go#L177) descends the leftmost path, then walks the `next` chain so duplicate values on both sides of a separator are retained. [Owner](03-structure.md#root).
+2. [lib.go:177](../../lib.go#L177) descends toward the lower bound, taking equality left, then walks the `next` chain so duplicate values on both sides of a separator are retained. [Owner](03-structure.md#root).
 3. [lib.go:183](../../lib.go#L183) appends keys at least `low`, stops at the first key above `high`, and otherwise returns after the last leaf. The result does not expose node slices. [Owner](03-structure.md#root).
 
 ## Deletion by rebuilding
