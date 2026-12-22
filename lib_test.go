@@ -132,3 +132,18 @@ func TestBPlusTreeReverseInsert(t *testing.T) {
 		assert.True(t, tree.Search(i), "Should find reverse sequential key %d", i)
 	}
 }
+
+func TestZeroValueAndRangeAcrossSplits(t *testing.T) {
+	var tree BPlusTree
+	assert.False(t, tree.Search(1))
+	assert.False(t, tree.Delete(1))
+	assert.Equal(t, []int{}, tree.Range(1, 5))
+	tree.PrintTree()
+	for key := 0; key < 100; key++ {
+		tree.Insert(key)
+	}
+	for i := 0; i < 5; i++ {
+		tree.Insert(90)
+	}
+	assert.Equal(t, []int{90, 90, 90, 90, 90, 90, 91}, tree.Range(90, 91))
+}
