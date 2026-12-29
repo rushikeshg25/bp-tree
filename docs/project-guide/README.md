@@ -1,6 +1,6 @@
 # B+ tree project guide
 
-> Generated: 2026-09-21 from commit `d3c3323`.
+> This guide describes the original pointer-based implementation. See the [current node layout](../../README.md#node-storage) and [benchmarks](../../README.md#benchmarks) for the indexed tree. The [original guide and its source links](https://github.com/rushikeshg25/bp-tree/tree/71bd1e8/docs/project-guide) remain available together.
 
 ## What this is
 
