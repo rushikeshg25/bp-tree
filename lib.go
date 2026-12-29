@@ -1,152 +1,129 @@
 package main
 
-import (
-	"fmt"
-)
+import "fmt"
 
 const ORDER = 3
+const noNext = -1
 
+// Node stores up to ORDER keys. Internal nodes use count+1 child indices.
+// Leaves store all occurrences and link to the next leaf in sorted order.
 type Node struct {
-	// Keys stores the key values in sorted order
-	keys []int
-	// Children stores pointers to child nodes (internal nodes only)
-	children []*Node
-	// Next stores pointer to the next leaf node (leaf nodes only)
-	next *Node
-	// IsLeaf indicates whether this node is a leaf node
-	isLeaf bool
+	keys     [ORDER]int
+	children [ORDER + 1]int
+	count    int
+	next     int
+	isLeaf   bool
 }
 
+// BPlusTree owns all nodes. Indices stay valid when append moves the slice.
 type BPlusTree struct {
-	root *Node
+	nodes []Node
+	root  int
 }
 
 func NewBPlusTree() *BPlusTree {
-	// Create a new leaf node as root
-	return &BPlusTree{
-		root: &Node{
-			keys:   make([]int, 0),
-			isLeaf: true,
-		},
+	tree := &BPlusTree{}
+	tree.reset(1)
+	return tree
+}
+
+func (t *BPlusTree) reset(capacity int) {
+	t.nodes = make([]Node, 1, capacity)
+	t.nodes[0] = Node{isLeaf: true, next: noNext}
+	t.root = 0
+}
+
+// Follow equality right for point lookups and inserts. A lower bound must
+// go left on equality because duplicates can straddle a separator.
+func (n *Node) childSlot(key int, equalRight bool) int {
+	i := 0
+	for i < n.count && (n.keys[i] < key || (equalRight && n.keys[i] == key)) {
+		i++
 	}
+	return i
 }
 
 func (t *BPlusTree) Insert(key int) {
-	if t.root == nil {
-		t.root = NewBPlusTree().root
+	if len(t.nodes) == 0 {
+		t.reset(1)
 	}
-	// If root is full, create new root
-	if len(t.root.keys) == ORDER {
-		newRoot := &Node{
-			keys:     make([]int, 0),
-			children: []*Node{t.root},
-			isLeaf:   false,
+	if t.nodes[t.root].count == ORDER {
+		parent := Node{}
+		parent.children[0] = t.root
+		t.root = len(t.nodes)
+		t.nodes = append(t.nodes, parent)
+		t.splitChild(t.root, 0)
+	}
+
+	id := t.root
+	for !t.nodes[id].isLeaf {
+		pos := t.nodes[id].childSlot(key, true)
+		child := t.nodes[id].children[pos]
+		if t.nodes[child].count == ORDER {
+			t.splitChild(id, pos)
+			if key >= t.nodes[id].keys[pos] {
+				pos++
+			}
 		}
-		t.root = newRoot
-		t.splitChild(newRoot, 0)
+		id = t.nodes[id].children[pos]
 	}
-	t.insertNonFull(t.root, key)
+
+	leaf := &t.nodes[id]
+	i := leaf.count
+	for i > 0 && leaf.keys[i-1] >= key {
+		leaf.keys[i] = leaf.keys[i-1]
+		i--
+	}
+	leaf.keys[i] = key
+	leaf.count++
 }
 
-func (t *BPlusTree) insertNonFull(node *Node, key int) {
-	// For leaf nodes, insert the key directly
-	if node.isLeaf {
-		insertPos := 0
-		// Find position to insert the key
-		for insertPos < len(node.keys) && node.keys[insertPos] < key {
-			insertPos++
-		}
-		// Insert key at the correct position
-		node.keys = append(node.keys, 0)
-		copy(node.keys[insertPos+1:], node.keys[insertPos:])
-		node.keys[insertPos] = key
-		return
-	}
-
-	// For internal nodes, find the appropriate child
-	childIndex := 0
-	for childIndex < len(node.keys) && node.keys[childIndex] <= key {
-		childIndex++
-	}
-
-	// If child is full, split it
-	if len(node.children[childIndex].keys) == ORDER {
-		t.splitChild(node, childIndex)
-		if key >= node.keys[childIndex] {
-			childIndex++
-		}
-	}
-
-	t.insertNonFull(node.children[childIndex], key)
-}
-
-// splitChild splits a full child node
-func (t *BPlusTree) splitChild(parent *Node, childIndex int) {
-	child := parent.children[childIndex]
-	newNode := &Node{
-		keys:   make([]int, 0),
-		isLeaf: child.isLeaf,
-	}
-
-	// Split the keys
-	mid := len(child.keys) / 2
-
-	if child.isLeaf {
-		// For leaf nodes: split keys, keeping all in leaves
-		newNode.keys = append(newNode.keys, child.keys[mid:]...)
-		child.keys = child.keys[:mid]
-
-		// Maintain the linked list
-		newNode.next = child.next
-		child.next = newNode
-
-		// Promote a copy of the first key in newNode
-		promotedKey := newNode.keys[0]
-
-		// Insert the promoted key into parent
-		parent.keys = append(parent.keys, 0)
-		copy(parent.keys[childIndex+1:], parent.keys[childIndex:])
-		parent.keys[childIndex] = promotedKey
+// splitChild splits a full child before descending into it.
+func (t *BPlusTree) splitChild(parent, pos int) {
+	rightID := len(t.nodes)
+	t.nodes = append(t.nodes, Node{})
+	// Take pointers only after the append that may reallocate t.nodes.
+	p := &t.nodes[parent]
+	left := &t.nodes[p.children[pos]]
+	right := &t.nodes[rightID]
+	mid := ORDER / 2
+	separator := left.keys[mid]
+	right.isLeaf = left.isLeaf
+	if left.isLeaf {
+		// The separator stays in the right leaf as a data key.
+		right.count = copy(right.keys[:], left.keys[mid:])
+		right.next = left.next
+		left.next = rightID
 	} else {
-		// For internal nodes: promote middle key, split children
-		promotedKey := child.keys[mid]
-		newNode.keys = append(newNode.keys, child.keys[mid+1:]...)
-		child.keys = child.keys[:mid]
-
-		// Split children (n keys -> n+1 children)
-		newNode.children = append(newNode.children, child.children[mid+1:]...)
-		child.children = child.children[:mid+1]
-
-		// Insert the promoted key into parent
-		parent.keys = append(parent.keys, 0)
-		copy(parent.keys[childIndex+1:], parent.keys[childIndex:])
-		parent.keys[childIndex] = promotedKey
+		// Internal nodes move the separator up to the parent.
+		right.count = copy(right.keys[:], left.keys[mid+1:])
+		copy(right.children[:], left.children[mid+1:])
 	}
+	left.count = mid
 
-	// Insert new child into parent
-	parent.children = append(parent.children, nil)
-	copy(parent.children[childIndex+2:], parent.children[childIndex+1:])
-	parent.children[childIndex+1] = newNode
+	copy(p.keys[pos+1:], p.keys[pos:p.count])
+	copy(p.children[pos+2:], p.children[pos+1:p.count+1])
+	p.keys[pos] = separator
+	p.children[pos+1] = rightID
+	p.count++
 }
 
-// Search looks for a key in the B+ tree
+func (t *BPlusTree) findLeaf(key int, equalRight bool) int {
+	id := t.root
+	for !t.nodes[id].isLeaf {
+		n := &t.nodes[id]
+		id = n.children[n.childSlot(key, equalRight)]
+	}
+	return id
+}
+
+// Search reports whether the key occurs in the tree.
 func (t *BPlusTree) Search(key int) bool {
-	if t.root == nil {
+	if len(t.nodes) == 0 {
 		return false
 	}
-	node := t.root
-
-	// Traverse down to leaf node
-	for !node.isLeaf {
-		pos := 0
-		for pos < len(node.keys) && key >= node.keys[pos] {
-			pos++
-		}
-		node = node.children[pos]
-	}
-
-	// Search in leaf node
-	for _, k := range node.keys {
+	leaf := &t.nodes[t.findLeaf(key, true)]
+	for _, k := range leaf.keys[:leaf.count] {
 		if k == key {
 			return true
 		}
@@ -154,23 +131,22 @@ func (t *BPlusTree) Search(key int) bool {
 	return false
 }
 
-// PrintTree prints the tree structure for debugging
+// PrintTree prints the tree structure for debugging.
 func (t *BPlusTree) PrintTree() {
-	if t.root != nil {
+	if len(t.nodes) > 0 {
 		t.printNode(t.root, 0)
 	}
 }
 
-func (t *BPlusTree) printNode(node *Node, level int) {
-	fmt.Printf("Level %d: ", level)
-	fmt.Printf("Keys: %v ", node.keys)
-	if node.isLeaf {
+func (t *BPlusTree) printNode(id, level int) {
+	n := &t.nodes[id]
+	fmt.Printf("Level %d: Keys: %v ", level, n.keys[:n.count])
+	if n.isLeaf {
 		fmt.Printf("(Leaf)")
 	}
 	fmt.Println()
-
-	if !node.isLeaf {
-		for _, child := range node.children {
+	if !n.isLeaf {
+		for _, child := range n.children[:n.count+1] {
 			t.printNode(child, level+1)
 		}
 	}
@@ -179,20 +155,12 @@ func (t *BPlusTree) printNode(node *Node, level int) {
 // Range returns owned keys in [low, high], including duplicates, in sorted order.
 func (t *BPlusTree) Range(low, high int) []int {
 	result := []int{}
-	if t.root == nil || low > high {
+	if len(t.nodes) == 0 || low > high {
 		return result
 	}
-	node := t.root
-	// Follow equality left because duplicates may straddle a separator.
-	for !node.isLeaf {
-		i := 0
-		for i < len(node.keys) && node.keys[i] < low {
-			i++
-		}
-		node = node.children[i]
-	}
-	for ; node != nil; node = node.next {
-		for _, key := range node.keys {
+	for id := t.findLeaf(low, false); id != noNext; id = t.nodes[id].next {
+		leaf := &t.nodes[id]
+		for _, key := range leaf.keys[:leaf.count] {
 			if key > high {
 				return result
 			}
@@ -204,20 +172,17 @@ func (t *BPlusTree) Range(low, high int) []int {
 	return result
 }
 
-// Delete removes one occurrence. V1 rebuilds the tree to keep deletion simple
-// and preserve all split/leaf invariants; deletion costs O(n log n).
+// Delete removes one occurrence and rebuilds the tree in O(n log n).
 func (t *BPlusTree) Delete(key int) bool {
-	if t.root == nil {
+	if len(t.nodes) == 0 {
 		return false
-	}
-	node := t.root
-	for !node.isLeaf {
-		node = node.children[0]
 	}
 	keys := []int{}
 	found := false
-	for ; node != nil; node = node.next {
-		for _, k := range node.keys {
+	// Splits only add right siblings, so node zero remains the first leaf.
+	for id := 0; id != noNext; id = t.nodes[id].next {
+		leaf := &t.nodes[id]
+		for _, k := range leaf.keys[:leaf.count] {
 			if !found && k == key {
 				found = true
 				continue
@@ -228,7 +193,9 @@ func (t *BPlusTree) Delete(key int) bool {
 	if !found {
 		return false
 	}
-	t.root = NewBPlusTree().root
+	// A rebuild usually needs about as many nodes as the previous tree.
+	// Reserve those slots up front to avoid copying the node slice as it grows.
+	t.reset(len(t.nodes))
 	for _, k := range keys {
 		t.Insert(k)
 	}

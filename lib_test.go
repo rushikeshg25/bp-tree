@@ -70,23 +70,11 @@ func TestBPlusTreeOrder(t *testing.T) {
 		tree.Insert(val)
 	}
 
-	// Helper function to check if keys in a node are sorted
-	assertNodeOrder := func(node *Node) bool {
-		for i := 1; i < len(node.keys); i++ {
-			if node.keys[i] <= node.keys[i-1] {
-				return false
-			}
-		}
-		return true
-	}
-
-	// Check root node order
-	assert.True(t, assertNodeOrder(tree.root), "Keys in root node should be in order")
-
-	// If root is not leaf, check children
-	if !tree.root.isLeaf {
-		for _, child := range tree.root.children {
-			assert.True(t, assertNodeOrder(child), "Keys in child nodes should be in order")
+	// These inputs are unique, so every node must be strictly ordered.
+	for id := range tree.nodes {
+		n := &tree.nodes[id]
+		for i := 1; i < n.count; i++ {
+			assert.Less(t, n.keys[i-1], n.keys[i], "node %d", id)
 		}
 	}
 }
@@ -146,4 +134,69 @@ func TestZeroValueAndRangeAcrossSplits(t *testing.T) {
 		tree.Insert(90)
 	}
 	assert.Equal(t, []int{90, 90, 90, 90, 90, 90, 91}, tree.Range(90, 91))
+}
+
+func TestLeafLinksAfterGrowthAndRebuild(t *testing.T) {
+	var tree BPlusTree
+	// Force repeated slice growth, internal splits and equal separators.
+	for i := 0; i < 4096; i++ {
+		tree.Insert((i*37)%257 - 128)
+	}
+
+	check := func() {
+		t.Helper()
+		// Walk children in order, independently of the leaf links.
+		previous, depth := noNext, -1
+		seen := make([]bool, len(tree.nodes))
+		var visit func(int, int) int
+		visit = func(id, level int) int {
+			if id < 0 || id >= len(seen) || seen[id] {
+				t.Fatalf("invalid or repeated node %d", id)
+			}
+			seen[id] = true
+			n := &tree.nodes[id]
+			if n.count < 1 || n.count > ORDER {
+				t.Fatalf("node %d has %d keys", id, n.count)
+			}
+			if n.isLeaf {
+				if previous == noNext {
+					assert.Equal(t, 0, id)
+					depth = level
+				} else {
+					assert.Equal(t, id, tree.nodes[previous].next)
+					assert.Equal(t, depth, level)
+				}
+				previous = id
+				return n.keys[0]
+			}
+			minimum := visit(n.children[0], level+1)
+			for i := 0; i < n.count; i++ {
+				assert.Equal(t, n.keys[i], visit(n.children[i+1], level+1))
+			}
+			return minimum
+		}
+		visit(tree.root, 0)
+		assert.Equal(t, noNext, tree.nodes[previous].next)
+		assert.NotContains(t, seen, false)
+	}
+	check()
+	assert.True(t, tree.Delete(0))
+	check()
+}
+
+func TestRangeOwnershipAndReuse(t *testing.T) {
+	tree := NewBPlusTree()
+	for _, key := range []int{3, 3, -1, 7} {
+		tree.Insert(key)
+	}
+	result := tree.Range(-1, 7)
+	result[0] = 99
+	assert.Equal(t, []int{-1, 3, 3, 7}, tree.Range(-1, 7))
+	for _, key := range []int{3, -1, 7, 3} {
+		assert.True(t, tree.Delete(key))
+	}
+	assert.Equal(t, []int{}, tree.Range(-1, 7))
+	tree.Insert(42)
+	assert.True(t, tree.Search(42))
+	assert.Equal(t, []int{99, 3, 3, 7}, result)
 }
